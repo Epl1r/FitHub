@@ -85,15 +85,40 @@ function server(body) {
     await p.evaluate(() => { const x = document.getElementById('wsX') || document.querySelector('#ws [data-act="close"]'); if (x) x.click(); });
     await p.reload(); await p.waitForTimeout(2000);
 
-    // 3. Питание: фото → «Добавить в …» → дневник
-    await tab('food');
+    // 3. Первая запись: старый флаг фото и распознавание ещё не завершают шаг.
+    await p.evaluate(() => localStorage.setItem('fithub_fs_photo', '1'));
+    await tab('home');
+    const firstFood = p.locator('#fsList [data-k="food"]');
+    ok(await firstFood.count() === 1 && await firstFood.getAttribute('aria-disabled') === null,
+      'первые шаги: старый флаг распознавания не засчитывается как запись');
+    await firstFood.click();
+    ok(await p.isVisible('#tab-food .addcard'), 'первые шаги: переход к добавлению еды');
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
     await p.setInputFiles('#galIn', { name: 'dish.png', mimeType: 'image/png', buffer: png });
     await p.waitForSelector('#aiCard', { state: 'visible', timeout: 15000 });
     ok(/^Добавить в .+ · \d+ ккал$/.test((await p.textContent('#aiAdd')).trim()), 'питание: кнопка «Добавить в <приём> · N ккал»');
+    ok(await p.evaluate(() => localStorage.getItem('fithub_fs_food') === null),
+      'первые шаги: после распознавания фото запись ещё не завершена');
     await shot('3_food_ai');
     await p.click('#aiAdd'); await p.waitForTimeout(500);
     ok(/гречка/i.test(await p.textContent('#diary')), 'питание: еда попала в дневник');
+    await tab('home');
+    ok(await firstFood.getAttribute('aria-disabled') === 'true', 'первые шаги: сохранённая запись завершает шаг');
+
+    await p.evaluate(() => localStorage.removeItem('fithub_fs_food'));
+    await p.reload(); await p.waitForTimeout(1000);
+    ok(await firstFood.getAttribute('aria-disabled') === 'true', 'первые шаги: существующий дневник учитывается без нового флага');
+
+    await p.evaluate(() => {
+      localStorage.removeItem('fithub_food');
+      localStorage.removeItem('fithub_fs_food');
+    });
+    await p.reload(); await p.waitForTimeout(1000);
+    await tab('food');
+    await p.fill('#fSearch', 'банан');
+    await p.locator('#fList .sitem').first().click();
+    await p.click('#frAdd');
+    ok(await p.evaluate(() => localStorage.getItem('fithub_fs_food') === '1'), 'питание: ручное сохранение тоже завершает шаг');
 
     // 4. Календарь: голосом — повтор по дням и «убери воду»
     await tab('home'); await p.click('#qCal'); await p.waitForTimeout(400);
