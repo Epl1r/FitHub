@@ -1562,7 +1562,12 @@ button{font-size:14px}
 
   // === ХРАНИЛИЩЕ ===
   function load(k, d){ try{ var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } }
-  function save(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} cloudMark(k); }
+  function save(k, v){
+    var saved = false;
+    try { localStorage.setItem(k, JSON.stringify(v)); saved = true; } catch(e){}
+    cloudMark(k);
+    return saved;
+  }
 
   // === ОБЛАКО TELEGRAM ===
   // Копия данных лежит в CloudStorage Telegram: при смене телефона или очистке кэша всё восстанавливается.
@@ -1570,7 +1575,7 @@ button{font-size:14px}
   // а миниатюры фото еды в облако не кладём (они остаются только на устройстве).
   var CLOUD_KEYS = ["fithub_user", "fithub_user_goal", "fithub_goal", "fithub_weights", "fithub_workouts", "fithub_food",
     "fithub_kcal_goal", "fithub_macro_goal", "fithub_daytasks", "fithub_done", "fithub_routine", "fithub_visits",
-    "fithub_visit_best", "fithub_my_plan", "fithub_plan_custom", "fithub_plan_sel", "fithub_train_log", "fithub_lifts", "fithub_voice", "fithub_first_seen", "fithub_ret", "fithub_rem", "fithub_onb", "fithub_fs_photo", "fithub_fs_chat", "fithub_fs_hide", "fithub_first_day"];
+    "fithub_visit_best", "fithub_my_plan", "fithub_plan_custom", "fithub_plan_sel", "fithub_train_log", "fithub_lifts", "fithub_voice", "fithub_first_seen", "fithub_ret", "fithub_rem", "fithub_onb", "fithub_fs_food", "fithub_fs_chat", "fithub_fs_hide", "fithub_first_day"];
   var CHUNK = 4000, cloudDirty = {}, cloudTimer = null, cloudBusy = false;
   var cs = null;
   try { if (tg && tg.CloudStorage && tg.isVersionAtLeast && tg.isVersionAtLeast("6.9")) cs = tg.CloudStorage; } catch(e){}
@@ -2386,7 +2391,7 @@ button{font-size:14px}
     return [
       { k: "plan", i: "🎯", t: "Подобрать программу", s: "Тренировки и питание под вашу цель — 1 минута", done: typeof myPlans === "function" && myPlans().length > 0 },
       { k: "work", i: "🏋️", t: "Первая тренировка с ИИ-тренером", s: planned ? "Запланирована на " + pdt.getDate() + " " + MON_G[pdt.getMonth()] + " — можно и сейчас" : "Вводная, около 10 минут — камера считает повторы", done: workouts.length > 0 },
-      { k: "photo", i: "📸", t: "Сфотографировать еду", s: "ИИ посчитает калории и БЖУ по фото", done: !!load("fithub_fs_photo", 0) },
+      { k: "food", i: "🍽️", t: "Записать первый приём пищи", s: "Найдите продукт или добавьте фото и сохраните запись в дневнике", done: !!load("fithub_fs_food", 0) },
       { k: "arni", i: "💬", t: "Спросить Арни", s: "ИИ-помощник ответит про тренировки и питание", done: !!load("fithub_fs_chat", 0) },
       { k: "rem", i: "🔔", t: "Включить напоминания", s: "Бот напомнит о тренировке и еде", done: remOn }
     ];
@@ -2420,10 +2425,10 @@ button{font-size:14px}
       showTab("train"); renderPlan();
       startWorkout(camMode, true);
     }
-    else if (k === "photo") {   // только переход во вкладку «Питание» и подсветка «Добавить еду» — снимок человек делает сам
+    else if (k === "food") {
       showTab("food");
       var ac = document.querySelector("#tab-food .addcard");
-      if (ac) { try { window.scrollTo(0, 0); } catch(err){} ac.classList.remove("tq-hl"); void ac.offsetWidth; ac.classList.add("tq-hl"); setTimeout(function(){ ac.classList.remove("tq-hl"); }, 1800); }
+      if (ac) { ac.classList.remove("tq-hl"); void ac.offsetWidth; ac.classList.add("tq-hl"); setTimeout(function(){ ac.classList.remove("tq-hl"); }, 1800); }
     }
     else if (k === "arni") openChat();
     else if (k === "rem") { showTab("profile"); var rc = $("remCard"); rc.open = true; try { rc.scrollIntoView({ behavior: "smooth", block: "start" }); } catch(err){} }
@@ -2536,6 +2541,15 @@ button{font-size:14px}
     ["Сок апельсиновый",45,0.7,0.2,10.4],["Кола",42,0,0,10.6]
   ];
   var food = load("fithub_food", {});            // дневник: {дата: [приёмы пищи]}
+  if (!load("fithub_fs_food", 0) && Object.keys(food || {}).some(function(day){
+    return Array.isArray(food[day]) && food[day].length > 0;
+  })) save("fithub_fs_food", 1);
+
+  function saveFoodEntry(entry){
+    var day = localDay(new Date());
+    (food[day] = food[day] || []).push(entry);
+    if (save("fithub_food", food) && !load("fithub_fs_food", 0)) save("fithub_fs_food", 1);
+  }
   var kcalGoal = load("fithub_kcal_goal", null);
   var cur = null;                                // продукт в карточке результата (на 100 г)
   // приёмы пищи: новая запись попадает в выбранный, по умолчанию — по времени суток
@@ -2607,9 +2621,8 @@ button{font-size:14px}
     if (!cur) return;
     var g = num(String($("frG").value).replace(",", "."));
     if (!g || g <= 0 || g > 5000) { notify("error"); alert("Введите вес порции в граммах"); return; }
-    var m = g / 100, key = localDay(new Date());
-    (food[key] = food[key] || []).push({ id: uid(), ml: mealSel, name: cur.name, g: Math.round(g), k: Math.round(cur.k * m), p: r1(cur.p * m), f: r1(cur.f * m), c: r1(cur.c * m) });
-    save("fithub_food", food);
+    var m = g / 100;
+    saveFoodEntry({ id: uid(), ml: mealSel, name: cur.name, g: Math.round(g), k: Math.round(cur.k * m), p: r1(cur.p * m), f: r1(cur.f * m), c: r1(cur.c * m) });
     track("food_add", { source: /штрихкод/.test(cur.src || "") ? "barcode" : "search" });
     notify("success");
     $("fres").style.display = "none"; $("fprev").style.display = "none";
@@ -3050,7 +3063,6 @@ button{font-size:14px}
           return;
         }
         track("ai_ok", { items: j.items.length });
-        if (!load("fithub_fs_photo", 0)) save("fithub_fs_photo", 1);
         notify("success");
         fstatus("");
         openAI(url, thumb, j);
@@ -3142,13 +3154,12 @@ button{font-size:14px}
     var items = aiItems.filter(function(d){ return d.g > 0; });
     if (!items.length) { notify("error"); return; }
     aiItems = items;
-    var t = aiTotals(), key = localDay(new Date());
+    var t = aiTotals();
     var name = items.length === 1 ? items[0].name.charAt(0).toUpperCase() + items[0].name.slice(1)
       : "Блюдо: " + items.map(function(d){ return d.name.split(",")[0]; }).join(", ");
     var entry = { id: uid(), ml: mealSel, name: name.slice(0, 120), g: Math.round(t.g), k: Math.round(t.k), p: r1(t.p), f: r1(t.f), c: r1(t.c) };
     if (aiThumb) entry.img = aiThumb;
-    (food[key] = food[key] || []).push(entry);
-    save("fithub_food", food);
+    saveFoodEntry(entry);
     track("food_add", { source: "ai", items: items.length });
     notify("success");
     $("aiCard").style.display = "none"; $("fprev").style.display = "none"; aiItems = []; aiThumb = null;
